@@ -33,7 +33,7 @@
     /* ---- Name form ---- */
     label { display: block; margin-bottom: 8px; }
 
-    #name-input, #join-button {
+    #name-input, button.wide {
       width: 100%;
       padding: 14px;
       border: none;
@@ -42,15 +42,22 @@
       font-size: 18px;
     }
 
-    #join-button {
+    button.wide {
       margin-top: 12px;
-      background: #ffc83d;
-      color: #1e2a4a;
+      border: 2px solid #ffc83d;
+      background: transparent;
+      color: #ffc83d;
       font-weight: bold;
       cursor: pointer;
+      touch-action: manipulation;
     }
 
-    #join-button:disabled { opacity: 0.6; cursor: default; }
+    button.main {
+      background: #ffc83d;
+      color: #1e2a4a;
+    }
+
+    button.wide:disabled { opacity: 0.6; cursor: default; }
 
     /* ---- BINGO card: 5 equal columns ---- */
     .row-of-five {
@@ -81,7 +88,8 @@
     }
 
     .square.marked { background: #d6336c; color: white; }
-    .square.free { font-size: 15px; cursor: default; }
+    .square.free { font-size: 15px; }
+    .square:disabled { cursor: default; }
   </style>
 </head>
 
@@ -96,7 +104,7 @@
     <form id="name-screen" hidden>
       <label for="name-input">What's your name?</label>
       <input id="name-input" maxlength="20" autocomplete="off" required>
-      <button id="join-button">Get my card</button>
+      <button id="join-button" class="wide main">Get my card</button>
     </form>
 
     <!-- Screen 2: the card -->
@@ -106,7 +114,9 @@
         <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
       </div>
       <div class="row-of-five" id="card"></div>
-      <p>Tap a number to mark it. Tap again to unmark it.</p>
+      <p id="hint"></p>
+      <button id="confirm-button" class="wide main">Keep this card</button>
+      <button id="change-button" class="wide">Get a different card</button>
     </section>
   </main>
 
@@ -114,7 +124,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
     import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-    import { getFirestore, doc, getDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+    import { getFirestore, doc, onSnapshot, updateDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
     // Tells the page which Firebase project to use
     const firebaseConfig = {
@@ -133,6 +143,9 @@
     // The name we save the marks under in the browser's storage
     const STORAGE_KEY = "bingo-marks";
 
+    // How often this page tells the host "I'm still here" (in milliseconds)
+    const CHECK_IN_EVERY = 60000;
+
     // The middle square. Squares are counted 0 to 24, left to right, top to bottom.
     const FREE_SQUARE = 12;
 
@@ -143,19 +156,40 @@
     const cardScreen = document.getElementById("card-screen");
     const playerName = document.getElementById("player-name");
     const cardBox = document.getElementById("card");
+    const hint = document.getElementById("hint");
+    const confirmButton = document.getElementById("confirm-button");
+    const changeButton = document.getElementById("change-button");
 
-    // player comes from Firestore: { name: "Ana", card: "2-19-35-..." }
-    let player = null;
+    const gameDoc = doc(db, "game", "current");
+
+    // player comes from Firestore: { name: "Ana", card: "2-19-35-...", round: 0 }
+    // "round" is the game they confirmed their card for (0 = not confirmed).
+    // undefined = still loading, null = hasn't joined yet
+    let player = undefined;
+
+    // game comes from Firestore: { status: "waiting" or "playing", round: 1767..., ... }
+    // undefined = still loading, null = the host hasn't made one yet
+    let game = undefined;
 
     // marks stay on this phone: a list of 25 true/false values
     let marks = [];
+
+    // True while something is being saved. The buttons are off until it's done.
+    let busy = false;
+
+    // What the page shows right now, so we only redraw when something changed
+    let shown = "";
+
+    // The last game we confirmed automatically
+    let autoConfirmedRound = 0;
 
     // ---- Saving and loading marks ----
 
     function loadMarks() {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      // Only use saved marks if they belong to this card
-      if (saved !== null && saved.card === player.card) return saved.marks;
+      // Only use saved marks if they belong to this card and this game
+      if (saved !== null && game !== null
+        && saved.card === player.card && saved.round === game.round) return saved.marks;
 
       const fresh = Array(25).fill(false);
       fresh[FREE_SQUARE] = true;
@@ -163,7 +197,7 @@
     }
 
     function saveMarks() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ card: player.card, marks: marks }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ card: player.card, round: game.round, marks: marks }));
     }
 
     // ---- Making a random card ----
@@ -194,38 +228,108 @@
       return card.join("-"); // one piece of text, like "2-19-35-..."
     }
 
-    // ---- Joining the game ----
+    // ---- Joining, confirming and changing cards ----
 
-    // Saves the player and claims a card that nobody else has.
-    // A transaction saves everything together, or nothing at all.
-    // If two players go for the same card at once, one of them tries again.
+    // A transaction saves everything together, or nothing at all,
+    // so two players can never end up with the same card.
+
+    // Makes cards until it finds one that nobody has, then claims it
+    async function claimFreeCard(transaction) {
+      let card, cardDoc;
+      do {
+        card = makeCard();
+        cardDoc = doc(db, "cards", card);
+      } while ((await transaction.get(cardDoc)).exists());
+
+      transaction.set(cardDoc, { uid: auth.currentUser.uid });
+      return card;
+    }
+
+    function playerDoc() {
+      return doc(db, "players", auth.currentUser.uid);
+    }
+
     function joinGame(name) {
-      const playerDoc = doc(db, "players", auth.currentUser.uid);
-
       return runTransaction(db, async (transaction) => {
         // Already joined, maybe in another tab? Keep that card.
-        const existing = await transaction.get(playerDoc);
-        if (existing.exists()) return existing.data();
+        if ((await transaction.get(playerDoc())).exists()) return;
 
-        // Make cards until we find one that isn't taken
-        let card, cardDoc;
-        do {
-          card = makeCard();
-          cardDoc = doc(db, "cards", card);
-        } while ((await transaction.get(cardDoc)).exists());
-
-        transaction.set(cardDoc, { uid: auth.currentUser.uid });
-        transaction.set(playerDoc, { name: name, card: card, joinedAt: serverTimestamp() });
-        return { name: name, card: card };
+        const card = await claimFreeCard(transaction);
+        transaction.set(playerDoc(), { name: name, card: card, round: 0, joinedAt: serverTimestamp(), lastSeen: serverTimestamp() });
       });
+    }
+
+    function changeCard() {
+      return runTransaction(db, async (transaction) => {
+        const oldCard = (await transaction.get(playerDoc())).data().card;
+        const newCard = await claimFreeCard(transaction);
+        transaction.delete(doc(db, "cards", oldCard)); // someone else may get it now
+        transaction.update(playerDoc(), { card: newCard, round: 0 });
+      });
+    }
+
+    function confirmCard() {
+      return updateDoc(playerDoc(), { round: game.round, lastSeen: serverTimestamp() });
+    }
+
+    // Tells the host this player is online
+    let checkingIn = false;
+    async function checkIn() {
+      if (!player || checkingIn) return;
+      checkingIn = true;
+      try {
+        await updateDoc(playerDoc(), { lastSeen: serverTimestamp() });
+      } catch (error) {
+        console.error(error); // not important enough to bother the player
+      }
+      checkingIn = false;
+    }
+
+    // Turns the buttons off, does the work, then turns them back on
+    async function save(work) {
+      busy = true;
+      message.textContent = "";
+      showPage();
+      try {
+        await work();
+      } catch (error) {
+        showError(error);
+      }
+      busy = false;
+      showPage();
     }
 
     // ---- Showing the page ----
 
     function showPage() {
+      // Wait until both the player and the game are loaded
+      if (player === undefined || game === undefined) return;
+      if (message.textContent === "Loading...") message.textContent = "";
+
+      // Skip redrawing if nothing we show has changed
+      const now = JSON.stringify([player && [player.name, player.card, player.round], game && [game.status, game.round], busy]);
+      if (now === shown) return;
+      shown = now;
+
       nameScreen.hidden = player !== null;
       cardScreen.hidden = player === null;
+      joinButton.disabled = busy;
       if (player === null) return;
+
+      const waiting = game !== null && game.status === "waiting";
+      const playing = game !== null && game.status === "playing";
+      const confirmed = game !== null && player.round === game.round;
+
+      confirmButton.hidden = game === null || confirmed || (playing && busy);
+      confirmButton.disabled = busy;
+      changeButton.hidden = !waiting;
+      changeButton.disabled = busy;
+
+      if (game === null) hint.textContent = "Waiting for the host to open a game.";
+      else if (waiting && !confirmed) hint.textContent = "Keep this card, or get a different one? When the game starts, you play with the card you have.";
+      else if (waiting) hint.textContent = "You're in! Waiting for the host to start.";
+      else if (!confirmed) hint.textContent = "The game has started. Joining with this card...";
+      else hint.textContent = "Tap a number to mark it. Tap again to unmark it.";
 
       marks = loadMarks();
       playerName.textContent = player.name;
@@ -243,6 +347,7 @@
           square.disabled = true;
         } else {
           square.textContent = number;
+          square.disabled = !(playing && confirmed); // no marking before the game starts
           square.addEventListener("click", () => {
             marks[i] = !marks[i];
             square.classList.toggle("marked", marks[i]);
@@ -252,49 +357,65 @@
         }
         cardBox.appendChild(square);
       });
-    }
 
-    // ---- When the player enters a name ----
-
-    nameScreen.addEventListener("submit", async (event) => {
-      event.preventDefault(); // stops the browser from reloading the page
-      const name = nameInput.value.trim();
-      if (name === "") return;
-
-      joinButton.disabled = true; // stops double taps
-      message.textContent = "Getting your card...";
-      try {
-        player = await joinGame(name);
-        message.textContent = "";
-        showPage();
-      } catch (error) {
-        showError(error);
+      // The host started and this player didn't confirm yet? Confirm for them.
+      // This is tried once per game. If it fails, the "Keep this card" button is still there.
+      if (playing && !confirmed && !busy && autoConfirmedRound !== game.round) {
+        autoConfirmedRound = game.round;
+        save(confirmCard);
       }
-      joinButton.disabled = false;
-    });
+    }
 
     function showError(error) {
       console.error(error);
       message.textContent = "Something went wrong (" + (error.code || error.message) + "). Check your internet and try again.";
     }
 
+    // ---- Buttons ----
+
+    nameScreen.addEventListener("submit", (event) => {
+      event.preventDefault(); // stops the browser from reloading the page
+      const name = nameInput.value.trim();
+      if (name !== "") save(() => joinGame(name));
+    });
+
+    confirmButton.addEventListener("click", () => save(confirmCard));
+    changeButton.addEventListener("click", () => save(changeCard));
+
     // ---- When the page opens ----
+
+    // Keeps watching one document, and calls "update" every time it changes
+    function watch(document, update) {
+      onSnapshot(document, { includeMetadataChanges: true }, (snapshot) => {
+        // Offline and nothing loaded yet? Then we don't know, so keep waiting.
+        if (!snapshot.exists() && snapshot.metadata.fromCache) return;
+        update(snapshot.exists() ? snapshot.data() : null);
+        showPage();
+      }, showError);
+    }
 
     async function start() {
       try {
         // Wait for Firebase to remember who this is. New players get signed in.
         await auth.authStateReady();
         if (auth.currentUser === null) await signInAnonymously(auth);
-
-        // Did this player already join? Then show their card again.
-        const saved = await getDoc(doc(db, "players", auth.currentUser.uid));
-        if (saved.exists()) player = saved.data();
-
-        message.textContent = "";
-        showPage();
       } catch (error) {
         showError(error);
+        return;
       }
+      watch(playerDoc(), (data) => {
+        const justLoaded = !player && data !== null;
+        player = data;
+        if (justLoaded) checkIn();
+      });
+      // Games made before rounds existed don't count
+      watch(gameDoc, (data) => { game = data !== null && data.round ? data : null; });
+
+      // Check in every minute, and when the player comes back to this page
+      setInterval(checkIn, CHECK_IN_EVERY);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) checkIn();
+      });
     }
 
     start();

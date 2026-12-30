@@ -19,19 +19,62 @@ service cloud.firestore {
     function row() { return b() + '-' + i() + '-' + n() + '-' + g() + '-' + o(); }
     function middleRow() { return b() + '-' + i() + '-0-' + g() + '-' + o(); }
 
+    function game() {
+      return get(/databases/$(database)/documents/game/current).data;
+    }
+
     // One document per player. Its ID is the player's sign-in ID.
-    // Players can create their own once, but never change or delete it.
+    // "round" is the game the player confirmed their card for (0 = not confirmed).
     match /players/{uid} {
-      allow get: if request.auth != null && request.auth.uid == uid;
-      allow create: if request.auth != null && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'card', 'joinedAt'])
+      // Players see only themselves. The host sees everyone.
+      allow get: if isMe() || isHost();
+      allow list: if isHost();
+
+      allow create: if isMe()
+        && request.resource.data.keys().hasOnly(['name', 'card', 'round', 'joinedAt', 'lastSeen'])
         && request.resource.data.name is string
         && request.resource.data.name.size() >= 1
         && request.resource.data.name.size() <= 20
         && request.resource.data.joinedAt == request.time
-        && isRealCard(request.resource.data.card)
-        // The matching card must be claimed by this player at the same time
-        && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.card)).data.uid == uid;
+        && request.resource.data.lastSeen == request.time
+        && request.resource.data.round == 0
+        && ownsNewCard();
+
+      allow update: if isMe() && (isCheckIn() || isConfirm() || isCardChange());
+
+      function isMe() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+
+      // The new card must be real, and claimed by this player at the same time
+      function ownsNewCard() {
+        return isRealCard(request.resource.data.card)
+          && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.card)).data.uid == uid;
+      }
+
+      // The player's page checks in every minute, so the host can see who's online
+      function isCheckIn() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen'])
+          && request.resource.data.lastSeen == request.time;
+      }
+
+      // Confirming sets "round" to the current game, and checks in too
+      function isConfirm() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['round', 'lastSeen'])
+          && request.resource.data.lastSeen == request.time
+          && request.resource.data.round == game().round;
+      }
+
+      // Changing cards only works before the host starts the game.
+      // It gives back the old card, and the new one must be confirmed again.
+      function isCardChange() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['card', 'round'])
+          && request.resource.data.card != resource.data.card
+          && request.resource.data.round == 0
+          && game().status == 'waiting'
+          && ownsNewCard()
+          && !existsAfter(/databases/$(database)/documents/cards/$(resource.data.card));
+      }
     }
 
     // One document per card in use. Its ID is the card itself,
@@ -42,6 +85,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['uid'])
         && request.resource.data.uid == request.auth.uid
         && getAfter(/databases/$(database)/documents/players/$(request.auth.uid)).data.card == card;
+      // A card can only be given back when its player changes to another one
+      allow delete: if request.auth != null
+        && resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/players/$(request.auth.uid)).data.card != card;
     }
 
     // Only this account can run the game.
@@ -55,17 +102,29 @@ service cloud.firestore {
       allow get: if isHost();
     }
 
-    // The current game. Every signed-in player can see it, only the host can change it.
+    // The current game: "waiting" while players choose cards, then "playing".
+    // Every signed-in player can see it, only the host can change it.
     match /game/current {
       allow get: if request.auth != null;
       allow create: if isHost() && isNewGame();
-      allow update: if isHost() && (isNewGame() || isNextDraw());
+      allow update: if isHost() && (isNewGame() || isStart() || isNextDraw());
 
+      // A new game has no numbers and a new "round", so everyone must confirm again
       function isNewGame() {
-        return request.resource.data.keys().hasOnly(['status', 'drawn', 'startedAt'])
-          && request.resource.data.status == 'playing'
+        return request.resource.data.keys().hasOnly(['status', 'round', 'drawn', 'startedAt'])
+          && request.resource.data.status == 'waiting'
+          && request.resource.data.round is int
+          && request.resource.data.round > 0
+          && (resource == null || request.resource.data.round != resource.data.get('round', 0))
           && request.resource.data.drawn == []
           && request.resource.data.startedAt == request.time;
+      }
+
+      // Starting only changes "waiting" to "playing"
+      function isStart() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && resource.data.status == 'waiting'
+          && request.resource.data.status == 'playing';
       }
 
       // A draw adds exactly one new number from 1 to 75 to the end of the list

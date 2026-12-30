@@ -3,14 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BINGO host</title>
+  <title>Lester and Lyka e-Bingo game</title>
 
   <style>
     * { box-sizing: border-box; }
 
     body {
       margin: 0;
-      padding: 16px;
+      min-height: 100dvh;           /* at least as tall as the screen */
+      display: flex;
+      flex-direction: column;
       background: #1e2a4a;
       color: white;
       font-family: system-ui, sans-serif;
@@ -20,9 +22,18 @@
     /* Anything marked "hidden" stays invisible */
     [hidden] { display: none !important; }
 
-    main { max-width: 420px; margin: 0 auto; }
+    main {
+      flex: 1;                      /* pushes the button bar to the bottom */
+      width: 100%;
+      max-width: 452px;
+      margin: 0 auto;
+      padding: 16px;
+    }
 
-    h1 { margin: 8px 0 16px; }
+    h1 { margin: 4px 0 12px; color: #ffc83d; font-size: 32px; line-height: 1.15; text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 16px; }
+
+    #message:empty { display: none; }
 
     button {
       width: 100%;
@@ -41,15 +52,74 @@
     button.main { background: #ffc83d; color: #1e2a4a; }
     button:disabled { opacity: 0.5; cursor: default; }
 
-    #draw-button { padding: 24px; font-size: 24px; }
+    #start-button, #draw-button { padding: 20px; border-radius: 16px; font-size: 22px; }
+
+    /* ---- Bar with the small buttons, always at the bottom of the screen ---- */
+    #bottom-bar {
+      position: sticky;
+      bottom: 0;
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+      background: #16203a;
+      border-top: 1px solid #34436e;
+    }
+    #bottom-bar button {
+      flex: 1;
+      max-width: 140px;
+      margin: 0;
+      padding: 10px 4px;
+      border: 1px solid #4a5b8c;
+      font-size: 14px;
+    }
+    #bottom-bar button:not(.main) { color: white; }
 
     #host-id { font-family: monospace; font-size: 16px; overflow-wrap: anywhere; user-select: all; }
 
-    /* The newest number, nice and big */
-    #latest { margin: 8px 0; font-size: 72px; font-weight: bold; }
+    /* The newest number, shown as a BINGO ball */
+    #latest {
+      width: 152px;
+      height: 152px;
+      margin: 20px auto 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border: 12px solid #ffc83d;
+      border-radius: 50%;
+      background: white;
+      color: #1e2a4a;
+      font-weight: bold;
+      line-height: 1;
+    }
+    .ball-letter { font-size: 26px; }
+    .ball-number { font-size: 60px; }
+
+    #count { margin: 12px 0 4px; }
+
+    /* ---- Boxes for the drawn numbers and the players ---- */
+    .panel {
+      margin-top: 16px;
+      padding: 16px;
+      border-radius: 16px;
+      background: #27355c;
+    }
+    .note { margin: 12px 0 0; color: #b9c3e0; font-size: 14px; }
+
+    #player-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+    .player {
+      max-width: 100%;
+      padding: 6px 12px;
+      border-radius: 16px;
+      background: #3d4e80;
+      overflow-wrap: anywhere;
+    }
+
+    .player.confirmed { background: #2b8a3e; }
+    .player.offline { opacity: 0.5; }
 
     /* All numbers drawn so far, one row per letter */
-    #drawn-list { margin-top: 16px; }
     .row {
       display: flex;
       flex-wrap: wrap;              /* long rows continue on the next line */
@@ -77,6 +147,9 @@
       font-weight: bold;
     }
 
+    .row:last-child { margin-bottom: 0; }
+    .number.newest { background: #ffc83d; }
+
     /* The QR code pop-up */
     #qr-dialog {
       width: min(420px, calc(100% - 32px));
@@ -96,7 +169,7 @@
 
 <body>
   <main>
-    <h1>BINGO host</h1>
+    <h1>Lester and Lyka e-Bingo game</h1>
     <p id="message" role="status">Loading...</p>
 
     <!-- Screen 1: sign in -->
@@ -114,14 +187,27 @@
     <section id="game-screen" hidden>
       <div id="latest"></div>
       <p id="count"></p>
+      <button id="start-button" class="main">Start the game</button>
       <button id="draw-button" class="main">Draw a number</button>
-      <button id="new-game-button">Start a new game</button>
-      <button id="qr-button">Show QR code</button>
-      <div id="drawn-list"></div>
+      <div id="drawn" class="panel">
+        <h2>Drawn numbers</h2>
+        <div id="drawn-list"></div>
+      </div>
+      <div id="players" class="panel">
+        <h2 id="player-count"></h2>
+        <div id="player-list"></div>
+        <p id="players-note" class="note"></p>
+      </div>
     </section>
 
-    <button id="sign-out-button" hidden>Sign out</button>
   </main>
+
+  <!-- Small buttons at the bottom of the screen -->
+  <footer id="bottom-bar" hidden>
+    <button id="qr-button">QR code</button>
+    <button id="new-game-button">New game</button>
+    <button id="sign-out-button">Sign out</button>
+  </footer>
 
   <!-- Pop-up with the QR code that players scan -->
   <dialog id="qr-dialog">
@@ -140,7 +226,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
     import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+    import { getFirestore, collection, query, where, doc, getDoc, setDoc, updateDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyDd7qzBheUY7e9LuX-qq_OzE1clembDvNw",
@@ -157,7 +243,9 @@
     const auth = getAuth(app);
     const db = getFirestore(app);
 
-    // The whole game is one document: { status: "playing", drawn: [7, 62, ...], startedAt }
+    // The whole game is one document: { status, round, drawn: [7, 62, ...], startedAt }
+    // status is "waiting" while players choose cards, then "playing".
+    // round is a different number for every game.
     const gameDoc = doc(db, "game", "current");
 
     const message = document.getElementById("message");
@@ -165,13 +253,20 @@
     const notHostScreen = document.getElementById("not-host-screen");
     const gameScreen = document.getElementById("game-screen");
     const signInButton = document.getElementById("sign-in-button");
+    const bottomBar = document.getElementById("bottom-bar");
+    const qrButton = document.getElementById("qr-button");
     const signOutButton = document.getElementById("sign-out-button");
     const drawButton = document.getElementById("draw-button");
+    const startButton = document.getElementById("start-button");
     const newGameButton = document.getElementById("new-game-button");
     const hostId = document.getElementById("host-id");
     const latest = document.getElementById("latest");
     const count = document.getElementById("count");
+    const drawnPanel = document.getElementById("drawn");
     const drawnList = document.getElementById("drawn-list");
+    const playerCount = document.getElementById("player-count");
+    const playerList = document.getElementById("player-list");
+    const playersNote = document.getElementById("players-note");
 
     // The game as last seen in Firestore, or null if none was started yet
     let game = null;
@@ -179,8 +274,18 @@
     // True while a draw or a new game is being saved. The buttons are off until it's done.
     let busy = false;
 
-    // Call this to stop listening to the game
+    // Call these to stop listening to the game and to the players
     let stopListening = () => {};
+    let stopPlayers = () => {};
+
+    // The game whose players we're listening to (its start time)
+    let playersSince = null;
+
+    // The players from Firestore: [{ name, round, lastSeen, ... }]
+    let players = [];
+
+    // Player pages check in every minute. After about 2 minutes of silence, they count as offline.
+    const OFFLINE_AFTER = 130000;
 
     // ---- Signing in ----
 
@@ -198,8 +303,12 @@
     // Runs when the page opens, and again after every sign-in or sign-out
     onAuthStateChanged(auth, async (user) => {
       stopListening();
+      stopPlayers();
+      playersSince = null;
       signInScreen.hidden = user !== null;
-      signOutButton.hidden = user === null;
+      bottomBar.hidden = user === null;
+      qrButton.hidden = true; // showGame brings these two back for the host
+      newGameButton.hidden = true;
       notHostScreen.hidden = true;
       gameScreen.hidden = true;
       message.textContent = "";
@@ -225,28 +334,48 @@
 
       // onSnapshot runs now, and again every time the game changes
       stopListening = onSnapshot(gameDoc, (snapshot) => {
-        game = snapshot.exists() ? snapshot.data() : null;
+        // Games made before rounds existed don't count
+        game = snapshot.exists() && snapshot.data().round ? snapshot.data() : null;
         showGame();
+        watchPlayers();
       }, showError);
     });
 
     // ---- Showing the game ----
 
-    // Turns 7 into "B 7" and 62 into "O 62"
-    function withLetter(number) {
-      return "BINGO"[Math.floor((number - 1) / 15)] + " " + number;
+    // Gives "B" for 1-15, "I" for 16-30, and so on
+    function letterOf(number) {
+      return "BINGO"[Math.floor((number - 1) / 15)];
     }
 
     function showGame() {
       const drawn = game === null ? [] : game.drawn;
+      const waiting = game !== null && game.status === "waiting";
+      const playing = game !== null && game.status === "playing";
 
       gameScreen.hidden = false;
-      latest.textContent = drawn.length === 0 ? "–" : withLetter(drawn[drawn.length - 1]);
-      count.textContent = game === null ? "No game yet" : drawn.length + " of 75 drawn";
-      drawButton.disabled = busy || game === null || drawn.length === 75;
+      latest.hidden = !playing;
+      latest.innerHTML = "";
+      const newest = drawn[drawn.length - 1]; // undefined if nothing was drawn yet
+      if (newest !== undefined) addText(latest, "ball-letter", letterOf(newest));
+      addText(latest, "ball-number", newest === undefined ? "–" : newest);
+
+      if (playing) count.textContent = drawn.length + " of 75 drawn";
+      else if (waiting) count.textContent = "Players are choosing their cards. Start when everyone is ready.";
+      else count.textContent = "No game yet. Press New game to begin.";
+
+      // Only show the buttons that make sense right now
+      startButton.hidden = !waiting;
+      drawButton.hidden = !playing;
+      newGameButton.hidden = waiting;
+      newGameButton.classList.toggle("main", game === null); // stands out when it's the only thing to do
+      qrButton.hidden = false;
+      startButton.disabled = busy;
+      drawButton.disabled = busy || drawn.length === 75;
       newGameButton.disabled = busy;
 
       // One row per letter, with its numbers from lowest to highest
+      drawnPanel.hidden = drawn.length === 0;
       drawnList.innerHTML = "";
       ["B", "I", "N", "G", "O"].forEach((letter, i) => {
         const first = i * 15 + 1; // B starts at 1, I at 16, N at 31...
@@ -257,7 +386,9 @@
         const row = document.createElement("div");
         row.className = "row";
         addText(row, "letter", letter);
-        for (const number of numbers) addText(row, "number", number);
+        for (const number of numbers) {
+          addText(row, number === newest ? "number newest" : "number", number);
+        }
         drawnList.appendChild(row);
       });
     }
@@ -270,11 +401,61 @@
       parent.appendChild(box);
     }
 
+    // ---- Showing the players ----
+
+    // Listens to everyone who was online since just before this game was opened
+    function watchPlayers() {
+      // startedAt is empty for a moment, until Firestore fills in the time
+      if (game !== null && !game.startedAt) return;
+
+      const since = game === null ? null : game.startedAt.toMillis() - OFFLINE_AFTER;
+      if (since === playersSince) return; // already listening
+      stopPlayers();
+      stopPlayers = () => {};
+      playersSince = since;
+      players = [];
+      showPlayers();
+      if (since === null) return;
+
+      const recent = query(collection(db, "players"), where("lastSeen", ">=", Timestamp.fromMillis(since)));
+      stopPlayers = onSnapshot(recent, (snapshot) => {
+        players = snapshot.docs.map((player) => player.data());
+        showPlayers();
+      }, showError);
+    }
+
+    function showPlayers() {
+      const list = players.map((player) => ({
+        name: player.name,
+        confirmed: game !== null && player.round === game.round,
+        online: Date.now() - player.lastSeen.toMillis() < OFFLINE_AFTER
+      }));
+
+      playerCount.textContent = "Online: " + list.filter((p) => p.online).length
+        + " · Confirmed: " + list.filter((p) => p.confirmed).length;
+
+      playersNote.textContent = list.some((p) => p.online || p.confirmed)
+        ? "✓ = confirmed their card"
+        : "Nobody is here yet. Show the QR code so players can join.";
+
+      // Show everyone online, plus confirmed players who went offline
+      playerList.innerHTML = "";
+      list.sort((a, b) => a.name.localeCompare(b.name)); // A to Z
+      for (const p of list) {
+        if (!p.online && !p.confirmed) continue;
+        const className = "player" + (p.confirmed ? " confirmed" : "") + (p.online ? "" : " offline");
+        addText(playerList, className, (p.confirmed ? "✓ " : "") + p.name + (p.online ? "" : " (offline)"));
+      }
+    }
+
+    // Time passes even when nothing changes, so check who went offline every 10 seconds
+    setInterval(showPlayers, 10000);
+
     // ---- QR code for players ----
 
     const qrDialog = document.getElementById("qr-dialog");
 
-    document.getElementById("qr-button").addEventListener("click", () => {
+    qrButton.addEventListener("click", () => {
       // The player page (index.html) is in the same folder as this page.
       // This makes the right link on Live Server and on GitHub Pages.
       const link = new URL("./", location.href).href;
@@ -294,11 +475,16 @@
     // ---- Running the game ----
 
     newGameButton.addEventListener("click", () => {
-      // Ask first, because this erases the numbers drawn so far
-      if (game !== null && game.drawn.length > 0
-        && !confirm("Start a new game? This erases the numbers drawn so far.")) return;
+      // Ask first, because this ends the current game
+      if (game !== null
+        && !confirm("Start a new game? This erases the drawn numbers, and players choose their cards again.")) return;
 
-      save(() => setDoc(gameDoc, { status: "playing", drawn: [], startedAt: serverTimestamp() }));
+      // The time right now makes a round number that was never used before
+      save(() => setDoc(gameDoc, { status: "waiting", round: Date.now(), drawn: [], startedAt: serverTimestamp() }));
+    });
+
+    startButton.addEventListener("click", () => {
+      save(() => updateDoc(gameDoc, { status: "playing" })); // locks all cards
     });
 
     drawButton.addEventListener("click", () => save(drawNumber));
