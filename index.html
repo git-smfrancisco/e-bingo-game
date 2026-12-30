@@ -184,7 +184,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
     import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-    import { getFirestore, doc, onSnapshot, updateDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+    import { initializeFirestore, enableNetwork, disableNetwork, doc, onSnapshot, updateDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
     // Tells the page which Firebase project to use
     const firebaseConfig = {
@@ -198,7 +198,10 @@
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
-    const db = getFirestore(app);
+
+    // "Long polling" is a simpler way to get live updates. It avoids delays on
+    // networks and browsers that hold back Firestore's usual connection.
+    const db = initializeFirestore(app, { experimentalForceLongPolling: true });
 
     // The name we save the marks under in the browser's storage
     const STORAGE_KEY = "bingo-marks";
@@ -487,6 +490,18 @@
       }, showError);
     }
 
+    // Phones cut the connection while the page is asleep, and it can take a while to notice.
+    // Turning the connection off and on again gets the latest game right away.
+    async function reconnect() {
+      if (busy) return; // don't interrupt something that's being saved
+      try {
+        await disableNetwork(db);
+      } finally {
+        await enableNetwork(db);
+      }
+      checkIn();
+    }
+
     async function start() {
       try {
         // Wait for Firebase to remember who this is. New players get signed in.
@@ -504,10 +519,10 @@
       // Games made before rounds existed don't count
       watch(gameDoc, (data) => { game = data !== null && data.round ? data : null; });
 
-      // Check in every minute, and when the player comes back to this page
+      // Check in every minute, and reconnect when the player comes back to this page
       setInterval(checkIn, CHECK_IN_EVERY);
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) checkIn();
+        if (!document.hidden) reconnect();
       });
     }
 

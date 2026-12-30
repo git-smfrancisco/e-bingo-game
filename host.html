@@ -226,7 +226,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
     import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-    import { getFirestore, collection, query, where, doc, getDoc, setDoc, updateDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+    import { initializeFirestore, collection, query, where, doc, getDoc, setDoc, updateDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyDd7qzBheUY7e9LuX-qq_OzE1clembDvNw",
@@ -241,7 +241,10 @@
     // so you can be the host and a player in the same browser.
     const app = initializeApp(firebaseConfig, "host");
     const auth = getAuth(app);
-    const db = getFirestore(app);
+
+    // "Long polling" is a simpler way to get live updates. It avoids delays on
+    // networks and browsers that hold back Firestore's usual connection.
+    const db = initializeFirestore(app, { experimentalForceLongPolling: true });
 
     // The whole game is one document: { status, round, drawn: [7, 62, ...], startedAt }
     // status is "waiting" while players choose cards, then "playing".
