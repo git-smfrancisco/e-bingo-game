@@ -1,0 +1,87 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // A card is saved as text: 25 numbers joined with "-", row by row.
+    // The free center square is 0.
+    // This checks that every number is in the right column and none repeat.
+    function isRealCard(card) {
+      return card is string
+        && card.matches('^' + row() + '-' + row() + '-' + middleRow() + '-' + row() + '-' + row() + '$')
+        && card.split('-').toSet().size() == 25;
+    }
+    function b() { return '([1-9]|1[0-5])'; }
+    function i() { return '(1[6-9]|2[0-9]|30)'; }
+    function n() { return '(3[1-9]|4[0-5])'; }
+    function g() { return '(4[6-9]|5[0-9]|60)'; }
+    function o() { return '(6[1-9]|7[0-5])'; }
+    function row() { return b() + '-' + i() + '-' + n() + '-' + g() + '-' + o(); }
+    function middleRow() { return b() + '-' + i() + '-0-' + g() + '-' + o(); }
+
+    // One document per player. Its ID is the player's sign-in ID.
+    // Players can create their own once, but never change or delete it.
+    match /players/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'card', 'joinedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 20
+        && request.resource.data.joinedAt == request.time
+        && isRealCard(request.resource.data.card)
+        // The matching card must be claimed by this player at the same time
+        && getAfter(/databases/$(database)/documents/cards/$(request.resource.data.card)).data.uid == uid;
+    }
+
+    // One document per card in use. Its ID is the card itself,
+    // so the same card can't be claimed twice.
+    match /cards/{card} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/players/$(request.auth.uid)).data.card == card;
+    }
+
+    // Only this account can run the game.
+    // Get your ID from host.html and paste it between the quotes.
+    function isHost() {
+      return request.auth != null && request.auth.uid == 'Ov6TJP4eveZE6ADXW0a7oOYt46k2';
+    }
+
+    // The host page reads this to find out if it is signed in as the host
+    match /hostOnly/check {
+      allow get: if isHost();
+    }
+
+    // The current game. Every signed-in player can see it, only the host can change it.
+    match /game/current {
+      allow get: if request.auth != null;
+      allow create: if isHost() && isNewGame();
+      allow update: if isHost() && (isNewGame() || isNextDraw());
+
+      function isNewGame() {
+        return request.resource.data.keys().hasOnly(['status', 'drawn', 'startedAt'])
+          && request.resource.data.status == 'playing'
+          && request.resource.data.drawn == []
+          && request.resource.data.startedAt == request.time;
+      }
+
+      // A draw adds exactly one new number from 1 to 75 to the end of the list
+      function isNextDraw() {
+        let before = resource.data.drawn;
+        let after = request.resource.data.drawn;
+        let number = after[before.size()];
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['drawn'])
+          && resource.data.status == 'playing'
+          && after.size() == before.size() + 1
+          && (before.size() == 0 || after[0:before.size()] == before)
+          && number is int && number >= 1 && number <= 75
+          && !(number in before);
+      }
+    }
+
+    // Everything else is blocked.
+  }
+}

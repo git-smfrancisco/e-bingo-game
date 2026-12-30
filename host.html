@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BINGO host</title>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #1e2a4a;
+      color: white;
+      font-family: system-ui, sans-serif;
+      text-align: center;
+    }
+
+    /* Anything marked "hidden" stays invisible */
+    [hidden] { display: none !important; }
+
+    main { max-width: 420px; margin: 0 auto; }
+
+    h1 { margin: 8px 0 16px; }
+
+    button {
+      width: 100%;
+      margin-top: 12px;
+      padding: 14px;
+      border: 2px solid #ffc83d;
+      border-radius: 10px;
+      background: transparent;
+      color: #ffc83d;
+      font: inherit;
+      font-size: 18px;
+      font-weight: bold;
+      cursor: pointer;
+      touch-action: manipulation;   /* stops double-tap zoom */
+    }
+    button.main { background: #ffc83d; color: #1e2a4a; }
+    button:disabled { opacity: 0.5; cursor: default; }
+
+    #draw-button { padding: 24px; font-size: 24px; }
+
+    #host-id { font-family: monospace; font-size: 16px; overflow-wrap: anywhere; user-select: all; }
+
+    /* The newest number, nice and big */
+    #latest { margin: 8px 0; font-size: 72px; font-weight: bold; }
+
+    /* All numbers drawn so far, one row per letter */
+    #drawn-list { margin-top: 16px; }
+    .row {
+      display: flex;
+      flex-wrap: wrap;              /* long rows continue on the next line */
+      gap: 6px;
+      position: relative;
+      min-height: 36px;
+      margin-bottom: 10px;
+      padding-left: 36px;           /* room for the letter */
+    }
+    .letter {
+      position: absolute;
+      left: 0;
+      width: 28px;
+      line-height: 36px;
+      color: #ffc83d;
+      font-size: 24px;
+      font-weight: bold;
+    }
+    .number {
+      width: 36px;
+      line-height: 36px;
+      border-radius: 8px;
+      background: white;
+      color: #1e2a4a;
+      font-weight: bold;
+    }
+
+    /* The QR code pop-up */
+    #qr-dialog {
+      width: min(420px, calc(100% - 32px));
+      padding: 16px;
+      border: none;
+      border-radius: 16px;
+      background: white;
+      color: #1e2a4a;
+    }
+    #qr-dialog::backdrop { background: rgb(0 0 0 / 0.7); }
+    #qr-dialog h2 { margin: 0; }
+    #qr-code svg { display: block; width: 100%; height: auto; }
+    #player-link { margin: 0; overflow-wrap: anywhere; }
+    #qr-close-button { background: #1e2a4a; border-color: #1e2a4a; color: white; }
+  </style>
+</head>
+
+<body>
+  <main>
+    <h1>BINGO host</h1>
+    <p id="message" role="status">Loading...</p>
+
+    <!-- Screen 1: sign in -->
+    <section id="sign-in-screen" hidden>
+      <button id="sign-in-button" class="main">Sign in with Google</button>
+    </section>
+
+    <!-- Screen 2: signed in, but the rules don't know this account as the host -->
+    <section id="not-host-screen" hidden>
+      <p>This account is not the host. Its ID is:</p>
+      <p id="host-id"></p>
+    </section>
+
+    <!-- Screen 3: run the game -->
+    <section id="game-screen" hidden>
+      <div id="latest"></div>
+      <p id="count"></p>
+      <button id="draw-button" class="main">Draw a number</button>
+      <button id="new-game-button">Start a new game</button>
+      <button id="qr-button">Show QR code</button>
+      <div id="drawn-list"></div>
+    </section>
+
+    <button id="sign-out-button" hidden>Sign out</button>
+  </main>
+
+  <!-- Pop-up with the QR code that players scan -->
+  <dialog id="qr-dialog">
+    <h2>Scan to join</h2>
+    <div id="qr-code"></div>
+    <p id="player-link"></p>
+    <p id="local-warning" hidden>This link only works on this computer. Phones can join once the game is on GitHub Pages.</p>
+    <button id="qr-close-button">Close</button>
+  </dialog>
+
+  <!-- Library that draws QR codes. "integrity" blocks the file if it was ever changed. -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"
+    integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"
+    crossorigin="anonymous"></script>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDd7qzBheUY7e9LuX-qq_OzE1clembDvNw",
+      authDomain: "bingo-game-3debd.firebaseapp.com",
+      projectId: "bingo-game-3debd",
+      storageBucket: "bingo-game-3debd.firebasestorage.app",
+      messagingSenderId: "194768342255",
+      appId: "1:194768342255:web:442eb6fe22df1c7e9b9f1a"
+    };
+
+    // The name "host" keeps this sign-in separate from the player page,
+    // so you can be the host and a player in the same browser.
+    const app = initializeApp(firebaseConfig, "host");
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    // The whole game is one document: { status: "playing", drawn: [7, 62, ...], startedAt }
+    const gameDoc = doc(db, "game", "current");
+
+    const message = document.getElementById("message");
+    const signInScreen = document.getElementById("sign-in-screen");
+    const notHostScreen = document.getElementById("not-host-screen");
+    const gameScreen = document.getElementById("game-screen");
+    const signInButton = document.getElementById("sign-in-button");
+    const signOutButton = document.getElementById("sign-out-button");
+    const drawButton = document.getElementById("draw-button");
+    const newGameButton = document.getElementById("new-game-button");
+    const hostId = document.getElementById("host-id");
+    const latest = document.getElementById("latest");
+    const count = document.getElementById("count");
+    const drawnList = document.getElementById("drawn-list");
+
+    // The game as last seen in Firestore, or null if none was started yet
+    let game = null;
+
+    // True while a draw or a new game is being saved. The buttons are off until it's done.
+    let busy = false;
+
+    // Call this to stop listening to the game
+    let stopListening = () => {};
+
+    // ---- Signing in ----
+
+    signInButton.addEventListener("click", async () => {
+      message.textContent = "";
+      try {
+        await signInWithPopup(auth, new GoogleAuthProvider());
+      } catch (error) {
+        showError(error);
+      }
+    });
+
+    signOutButton.addEventListener("click", () => signOut(auth));
+
+    // Runs when the page opens, and again after every sign-in or sign-out
+    onAuthStateChanged(auth, async (user) => {
+      stopListening();
+      signInScreen.hidden = user !== null;
+      signOutButton.hidden = user === null;
+      notHostScreen.hidden = true;
+      gameScreen.hidden = true;
+      message.textContent = "";
+      if (user === null) return;
+
+      try {
+        // Only the host may read this, so it tells us if this account is the host.
+        // The document doesn't need to exist.
+        await getDoc(doc(db, "hostOnly", "check"));
+      } catch (error) {
+        if (auth.currentUser !== user) return;
+        if (error.code === "permission-denied") {
+          hostId.textContent = user.uid;
+          notHostScreen.hidden = false;
+        } else {
+          showError(error);
+        }
+        return;
+      }
+
+      // Signed out while we were checking? Then stop here.
+      if (auth.currentUser !== user) return;
+
+      // onSnapshot runs now, and again every time the game changes
+      stopListening = onSnapshot(gameDoc, (snapshot) => {
+        game = snapshot.exists() ? snapshot.data() : null;
+        showGame();
+      }, showError);
+    });
+
+    // ---- Showing the game ----
+
+    // Turns 7 into "B 7" and 62 into "O 62"
+    function withLetter(number) {
+      return "BINGO"[Math.floor((number - 1) / 15)] + " " + number;
+    }
+
+    function showGame() {
+      const drawn = game === null ? [] : game.drawn;
+
+      gameScreen.hidden = false;
+      latest.textContent = drawn.length === 0 ? "–" : withLetter(drawn[drawn.length - 1]);
+      count.textContent = game === null ? "No game yet" : drawn.length + " of 75 drawn";
+      drawButton.disabled = busy || game === null || drawn.length === 75;
+      newGameButton.disabled = busy;
+
+      // One row per letter, with its numbers from lowest to highest
+      drawnList.innerHTML = "";
+      ["B", "I", "N", "G", "O"].forEach((letter, i) => {
+        const first = i * 15 + 1; // B starts at 1, I at 16, N at 31...
+        const numbers = drawn.filter((n) => n >= first && n < first + 15);
+        if (numbers.length === 0) return; // nothing drawn for this letter yet, so skip it
+        numbers.sort((a, b) => a - b);
+
+        const row = document.createElement("div");
+        row.className = "row";
+        addText(row, "letter", letter);
+        for (const number of numbers) addText(row, "number", number);
+        drawnList.appendChild(row);
+      });
+    }
+
+    // Adds a small box with text in it
+    function addText(parent, className, text) {
+      const box = document.createElement("div");
+      box.className = className;
+      box.textContent = text;
+      parent.appendChild(box);
+    }
+
+    // ---- QR code for players ----
+
+    const qrDialog = document.getElementById("qr-dialog");
+
+    document.getElementById("qr-button").addEventListener("click", () => {
+      // The player page (index.html) is in the same folder as this page.
+      // This makes the right link on Live Server and on GitHub Pages.
+      const link = new URL("./", location.href).href;
+
+      const qr = qrcode(0, "M"); // 0 = pick the size automatically, M = medium error correction
+      qr.addData(link);
+      qr.make();
+
+      document.getElementById("qr-code").innerHTML = qr.createSvgTag({ scalable: true });
+      document.getElementById("player-link").textContent = link;
+      document.getElementById("local-warning").hidden = !["127.0.0.1", "localhost"].includes(location.hostname);
+      qrDialog.showModal();
+    });
+
+    document.getElementById("qr-close-button").addEventListener("click", () => qrDialog.close());
+
+    // ---- Running the game ----
+
+    newGameButton.addEventListener("click", () => {
+      // Ask first, because this erases the numbers drawn so far
+      if (game !== null && game.drawn.length > 0
+        && !confirm("Start a new game? This erases the numbers drawn so far.")) return;
+
+      save(() => setDoc(gameDoc, { status: "playing", drawn: [], startedAt: serverTimestamp() }));
+    });
+
+    drawButton.addEventListener("click", () => save(drawNumber));
+
+    // Turns the buttons off, does the work, then turns them back on
+    async function save(work) {
+      busy = true;
+      message.textContent = "";
+      showGame();
+      try {
+        await work();
+      } catch (error) {
+        showError(error);
+      }
+      busy = false;
+      showGame();
+    }
+
+    // The transaction reads the newest list first, so no number is drawn twice
+    function drawNumber() {
+      return runTransaction(db, async (transaction) => {
+        const drawn = (await transaction.get(gameDoc)).data().drawn;
+
+        const left = [];
+        for (let n = 1; n <= 75; n++) {
+          if (!drawn.includes(n)) left.push(n);
+        }
+        if (left.length === 0) return;
+
+        const number = left[Math.floor(Math.random() * left.length)];
+        transaction.update(gameDoc, { drawn: [...drawn, number] });
+      });
+    }
+
+    function showError(error) {
+      console.error(error);
+      message.textContent = "Something went wrong (" + (error.code || error.message) + "). Try again.";
+    }
+  </script>
+</body>
+</html>

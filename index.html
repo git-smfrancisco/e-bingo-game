@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Makes the page match the width of a phone screen -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BINGO</title>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #1e2a4a;
+      color: white;
+      font-family: system-ui, sans-serif;
+      text-align: center;
+    }
+
+    /* Anything marked "hidden" stays invisible */
+    [hidden] { display: none !important; }
+
+    main {
+      max-width: 420px;
+      margin: 0 auto;
+    }
+
+    h1 { margin: 8px 0 16px; letter-spacing: 4px; }
+
+    #player-name { overflow-wrap: anywhere; }
+
+    /* ---- Name form ---- */
+    label { display: block; margin-bottom: 8px; }
+
+    #name-input, #join-button {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 10px;
+      font: inherit;
+      font-size: 18px;
+    }
+
+    #join-button {
+      margin-top: 12px;
+      background: #ffc83d;
+      color: #1e2a4a;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    #join-button:disabled { opacity: 0.6; cursor: default; }
+
+    /* ---- BINGO card: 5 equal columns ---- */
+    .row-of-five {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .letters {
+      margin-bottom: 6px;
+      font-size: 28px;
+      font-weight: bold;
+      color: #ffc83d;
+    }
+
+    .square {
+      aspect-ratio: 1;              /* keeps each square square */
+      padding: 0;
+      border: none;
+      border-radius: 10px;
+      background: white;
+      color: #1e2a4a;
+      font: inherit;
+      font-size: 22px;
+      font-weight: bold;
+      cursor: pointer;
+      touch-action: manipulation;   /* stops double-tap zoom */
+    }
+
+    .square.marked { background: #d6336c; color: white; }
+    .square.free { font-size: 15px; cursor: default; }
+  </style>
+</head>
+
+<body>
+  <main>
+    <h1>BINGO</h1>
+
+    <!-- Short messages, like "Loading..." or an error -->
+    <p id="message" role="status">Loading...</p>
+
+    <!-- Screen 1: ask for a name -->
+    <form id="name-screen" hidden>
+      <label for="name-input">What's your name?</label>
+      <input id="name-input" maxlength="20" autocomplete="off" required>
+      <button id="join-button">Get my card</button>
+    </form>
+
+    <!-- Screen 2: the card -->
+    <section id="card-screen" hidden>
+      <h2 id="player-name"></h2>
+      <div class="row-of-five letters">
+        <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
+      </div>
+      <div class="row-of-five" id="card"></div>
+      <p>Tap a number to mark it. Tap again to unmark it.</p>
+    </section>
+  </main>
+
+  <!-- type="module" lets us import the Firebase code -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+    // Tells the page which Firebase project to use
+    const firebaseConfig = {
+      apiKey: "AIzaSyDd7qzBheUY7e9LuX-qq_OzE1clembDvNw",
+      authDomain: "bingo-game-3debd.firebaseapp.com",
+      projectId: "bingo-game-3debd",
+      storageBucket: "bingo-game-3debd.firebasestorage.app",
+      messagingSenderId: "194768342255",
+      appId: "1:194768342255:web:442eb6fe22df1c7e9b9f1a"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    // The name we save the marks under in the browser's storage
+    const STORAGE_KEY = "bingo-marks";
+
+    // The middle square. Squares are counted 0 to 24, left to right, top to bottom.
+    const FREE_SQUARE = 12;
+
+    const message = document.getElementById("message");
+    const nameScreen = document.getElementById("name-screen");
+    const nameInput = document.getElementById("name-input");
+    const joinButton = document.getElementById("join-button");
+    const cardScreen = document.getElementById("card-screen");
+    const playerName = document.getElementById("player-name");
+    const cardBox = document.getElementById("card");
+
+    // player comes from Firestore: { name: "Ana", card: "2-19-35-..." }
+    let player = null;
+
+    // marks stay on this phone: a list of 25 true/false values
+    let marks = [];
+
+    // ---- Saving and loading marks ----
+
+    function loadMarks() {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      // Only use saved marks if they belong to this card
+      if (saved !== null && saved.card === player.card) return saved.marks;
+
+      const fresh = Array(25).fill(false);
+      fresh[FREE_SQUARE] = true;
+      return fresh;
+    }
+
+    function saveMarks() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ card: player.card, marks: marks }));
+    }
+
+    // ---- Making a random card ----
+
+    // Pick 5 different numbers from "first" to "first + 14"
+    function pickFive(first) {
+      const pool = [];
+      for (let n = first; n < first + 15; n++) pool.push(n);
+
+      const picked = [];
+      while (picked.length < 5) {
+        const position = Math.floor(Math.random() * pool.length);
+        // splice removes the number from the pool, so it can't be picked twice
+        picked.push(pool.splice(position, 1)[0]);
+      }
+      return picked;
+    }
+
+    function makeCard() {
+      // Columns: B 1-15, I 16-30, N 31-45, G 46-60, O 61-75
+      const columns = [1, 16, 31, 46, 61].map(pickFive);
+
+      const card = [];
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 5; col++) card.push(columns[col][row]);
+      }
+      card[FREE_SQUARE] = 0; // 0 means the free square
+      return card.join("-"); // one piece of text, like "2-19-35-..."
+    }
+
+    // ---- Joining the game ----
+
+    // Saves the player and claims a card that nobody else has.
+    // A transaction saves everything together, or nothing at all.
+    // If two players go for the same card at once, one of them tries again.
+    function joinGame(name) {
+      const playerDoc = doc(db, "players", auth.currentUser.uid);
+
+      return runTransaction(db, async (transaction) => {
+        // Already joined, maybe in another tab? Keep that card.
+        const existing = await transaction.get(playerDoc);
+        if (existing.exists()) return existing.data();
+
+        // Make cards until we find one that isn't taken
+        let card, cardDoc;
+        do {
+          card = makeCard();
+          cardDoc = doc(db, "cards", card);
+        } while ((await transaction.get(cardDoc)).exists());
+
+        transaction.set(cardDoc, { uid: auth.currentUser.uid });
+        transaction.set(playerDoc, { name: name, card: card, joinedAt: serverTimestamp() });
+        return { name: name, card: card };
+      });
+    }
+
+    // ---- Showing the page ----
+
+    function showPage() {
+      nameScreen.hidden = player !== null;
+      cardScreen.hidden = player === null;
+      if (player === null) return;
+
+      marks = loadMarks();
+      playerName.textContent = player.name;
+      cardBox.innerHTML = "";
+
+      player.card.split("-").forEach((number, i) => {
+        const square = document.createElement("button");
+        square.className = "square";
+        square.classList.toggle("marked", marks[i]);
+        square.setAttribute("aria-pressed", marks[i]);
+
+        if (i === FREE_SQUARE) {
+          square.textContent = "FREE";
+          square.classList.add("free");
+          square.disabled = true;
+        } else {
+          square.textContent = number;
+          square.addEventListener("click", () => {
+            marks[i] = !marks[i];
+            square.classList.toggle("marked", marks[i]);
+            square.setAttribute("aria-pressed", marks[i]);
+            saveMarks();
+          });
+        }
+        cardBox.appendChild(square);
+      });
+    }
+
+    // ---- When the player enters a name ----
+
+    nameScreen.addEventListener("submit", async (event) => {
+      event.preventDefault(); // stops the browser from reloading the page
+      const name = nameInput.value.trim();
+      if (name === "") return;
+
+      joinButton.disabled = true; // stops double taps
+      message.textContent = "Getting your card...";
+      try {
+        player = await joinGame(name);
+        message.textContent = "";
+        showPage();
+      } catch (error) {
+        showError(error);
+      }
+      joinButton.disabled = false;
+    });
+
+    function showError(error) {
+      console.error(error);
+      message.textContent = "Something went wrong (" + (error.code || error.message) + "). Check your internet and try again.";
+    }
+
+    // ---- When the page opens ----
+
+    async function start() {
+      try {
+        // Wait for Firebase to remember who this is. New players get signed in.
+        await auth.authStateReady();
+        if (auth.currentUser === null) await signInAnonymously(auth);
+
+        // Did this player already join? Then show their card again.
+        const saved = await getDoc(doc(db, "players", auth.currentUser.uid));
+        if (saved.exists()) player = saved.data();
+
+        message.textContent = "";
+        showPage();
+      } catch (error) {
+        showError(error);
+      }
+    }
+
+    start();
+  </script>
+</body>
+</html>
