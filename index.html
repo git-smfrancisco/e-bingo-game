@@ -33,7 +33,7 @@
     /* ---- Name form ---- */
     label { display: block; margin-bottom: 8px; }
 
-    #name-input, button.wide {
+    #name-input, #new-name-input, button.wide {
       width: 100%;
       padding: 14px;
       border: none;
@@ -58,6 +58,46 @@
     }
 
     button.wide:disabled { opacity: 0.6; cursor: default; }
+
+    /* ---- Player name with the pencil button ---- */
+    #name-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      margin-bottom: 12px;
+    }
+    #player-name { margin: 0; line-height: 40px; }
+
+    #edit-name-button {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 40px;                  /* big enough to tap easily */
+      height: 40px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: #ffc83d;
+      cursor: pointer;
+    }
+
+    /* Text box with the save and cancel icons beside it */
+    #edit-name-form { display: flex; gap: 8px; margin-bottom: 12px; }
+    #new-name-input { flex: 1; min-width: 0; }
+
+    .icon-button {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 48px;
+      padding: 0;
+      border: 2px solid #ffc83d;
+      border-radius: 10px;
+      background: transparent;
+      color: #ffc83d;
+      cursor: pointer;
+    }
 
     /* ---- BINGO card: 5 equal columns ---- */
     .row-of-five {
@@ -109,7 +149,27 @@
 
     <!-- Screen 2: the card -->
     <section id="card-screen" hidden>
-      <h2 id="player-name"></h2>
+      <div id="name-row">
+        <h2 id="player-name"></h2>
+        <button id="edit-name-button" aria-label="Edit your name">
+          <!-- Pencil picture -->
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 3l4 4L8 20l-5 1 1-5z M14 6l4 4"></path>
+          </svg>
+        </button>
+      </div>
+      <!-- Takes the place of the name while it's being edited -->
+      <form id="edit-name-form" hidden>
+        <input id="new-name-input" aria-label="Your name" maxlength="20" autocomplete="off" required>
+        <button class="icon-button main" aria-label="Save">
+          <!-- Check mark -->
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l5 5L20 7"></path></svg>
+        </button>
+        <button id="cancel-name-button" type="button" class="icon-button" aria-label="Cancel">
+          <!-- X -->
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </form>
       <div class="row-of-five letters">
         <span>B</span><span>I</span><span>N</span><span>G</span><span>O</span>
       </div>
@@ -158,6 +218,10 @@
     const cardBox = document.getElementById("card");
     const hint = document.getElementById("hint");
     const confirmButton = document.getElementById("confirm-button");
+    const nameRow = document.getElementById("name-row");
+    const editNameButton = document.getElementById("edit-name-button");
+    const editNameForm = document.getElementById("edit-name-form");
+    const newNameInput = document.getElementById("new-name-input");
     const changeButton = document.getElementById("change-button");
 
     const gameDoc = doc(db, "game", "current");
@@ -272,6 +336,10 @@
       return updateDoc(playerDoc(), { round: game.round, lastSeen: serverTimestamp() });
     }
 
+    function changeName(name) {
+      return updateDoc(playerDoc(), { name: name });
+    }
+
     // Tells the host this player is online
     let checkingIn = false;
     async function checkIn() {
@@ -324,6 +392,9 @@
       confirmButton.disabled = busy;
       changeButton.hidden = !waiting;
       changeButton.disabled = busy;
+      editNameButton.hidden = !waiting;
+      editNameButton.disabled = busy;
+      if (!waiting) showNameEditor(false); // the host started, so names are locked too
 
       if (game === null) hint.textContent = "Waiting for the host to open a game.";
       else if (waiting && !confirmed) hint.textContent = "Keep this card, or get a different one? When the game starts, you play with the card you have.";
@@ -381,6 +452,28 @@
 
     confirmButton.addEventListener("click", () => save(confirmCard));
     changeButton.addEventListener("click", () => save(changeCard));
+
+    // Switches between showing the name and editing it
+    function showNameEditor(editing) {
+      nameRow.hidden = editing;
+      editNameForm.hidden = !editing;
+    }
+
+    editNameButton.addEventListener("click", () => {
+      newNameInput.value = player.name;
+      showNameEditor(true);
+      newNameInput.select(); // ready to type a new name
+    });
+
+    document.getElementById("cancel-name-button").addEventListener("click", () => showNameEditor(false));
+
+    editNameForm.addEventListener("submit", (event) => {
+      event.preventDefault(); // stops the browser from reloading the page
+      const name = newNameInput.value.trim();
+      if (name === "") return;
+      showNameEditor(false);
+      if (name !== player.name) save(() => changeName(name));
+    });
 
     // ---- When the page opens ----
 

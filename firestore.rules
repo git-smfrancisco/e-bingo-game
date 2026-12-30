@@ -32,18 +32,20 @@ service cloud.firestore {
 
       allow create: if isMe()
         && request.resource.data.keys().hasOnly(['name', 'card', 'round', 'joinedAt', 'lastSeen'])
-        && request.resource.data.name is string
-        && request.resource.data.name.size() >= 1
-        && request.resource.data.name.size() <= 20
+        && isRealName(request.resource.data.name)
         && request.resource.data.joinedAt == request.time
         && request.resource.data.lastSeen == request.time
         && request.resource.data.round == 0
         && ownsNewCard();
 
-      allow update: if isMe() && (isCheckIn() || isConfirm() || isCardChange());
+      allow update: if isMe() && (isCheckIn() || isConfirm() || isCardChange() || isNameChange());
 
       function isMe() {
         return request.auth != null && request.auth.uid == uid;
+      }
+
+      function isRealName(name) {
+        return name is string && name.size() >= 1 && name.size() <= 20;
       }
 
       // The new card must be real, and claimed by this player at the same time
@@ -63,6 +65,13 @@ service cloud.firestore {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['round', 'lastSeen'])
           && request.resource.data.lastSeen == request.time
           && request.resource.data.round == game().round;
+      }
+
+      // Changing the name only works before the host starts the game
+      function isNameChange() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+          && isRealName(request.resource.data.name)
+          && game().status == 'waiting';
       }
 
       // Changing cards only works before the host starts the game.
