@@ -52,7 +52,7 @@
     button.main { background: #ffc83d; color: #1e2a4a; }
     button:disabled { opacity: 0.5; cursor: default; }
 
-    #start-button, #draw-button { padding: 20px; border-radius: 16px; font-size: 22px; }
+    #start-button, #draw-button, #reveal-button { padding: 20px; border-radius: 16px; font-size: 22px; }
 
     /* ---- Bar with the small buttons, always at the bottom of the screen ---- */
     #bottom-bar {
@@ -74,6 +74,7 @@
       font-size: 14px;
     }
     #bottom-bar button:not(.main) { color: white; }
+    #bottom-bar #settings-button { flex: none; display: grid; place-items: center; width: 44px; padding: 0; }
 
     #host-id { font-family: monospace; font-size: 16px; overflow-wrap: anywhere; user-select: all; }
 
@@ -95,6 +96,38 @@
     }
     .ball-letter { font-size: 26px; }
     .ball-number { font-size: 60px; }
+
+    /* Suspense draw: the ball glows and shakes until the number is revealed */
+    #latest.suspense {
+      box-shadow: 0 0 0 10px rgb(255 200 61 / 0.2), 0 0 44px rgb(255 200 61 / 0.6);
+      animation: shake 0.5s infinite;
+    }
+    #latest.pop { animation: pop 0.5s; }
+    .digit { display: inline-block; width: 42px; }
+    .digit.secret { color: #b9c3e0; }
+
+    @keyframes shake {
+      0%, 100% { transform: rotate(-2deg); }
+      50% { transform: rotate(2deg) translateY(-2px); }
+    }
+    @keyframes pop {
+      0% { transform: scale(0.8); }
+      50% { transform: scale(1.2); }
+      100% { transform: scale(1); }
+    }
+    /* No movement for people who turned animations off on their device */
+    @media (prefers-reduced-motion: reduce) {
+      #latest.suspense, #latest.pop { animation: none; }
+    }
+
+    #nickname {
+      margin: 16px 0 0;
+      color: #ffc83d;
+      font-size: 26px;
+      font-weight: bold;
+      line-height: 1.2;
+      overflow-wrap: anywhere;
+    }
 
     #count { margin: 12px 0 4px; }
 
@@ -150,6 +183,63 @@
     .row:last-child { margin-bottom: 0; }
     .number.newest { background: #ffc83d; }
 
+    /* ---- Settings pop-up ---- */
+    #settings-dialog {
+      width: min(452px, calc(100% - 16px));
+      height: calc(100dvh - 16px);
+      max-height: none;
+      padding: 0;
+      border: none;
+      border-radius: 16px;
+      background: #1e2a4a;
+      color: white;
+    }
+    #settings-dialog::backdrop { background: rgb(0 0 0 / 0.7); }
+    #settings-box { display: flex; flex-direction: column; height: 100%; }
+    #settings-top { padding: 16px 16px 12px; }
+    #settings-fields { flex: 1; overflow-y: auto; padding: 0 16px 8px; }   /* only the list scrolls */
+    #settings-bottom { padding: 12px 16px; background: #16203a; }
+    #settings-bottom div { display: flex; gap: 8px; }
+    #settings-bottom button { margin-top: 0; }
+    #settings-bottom #restore-button {
+      padding: 4px;
+      margin-bottom: 8px;
+      border: none;
+      color: #b9c3e0;
+      font-size: 14px;
+      font-weight: normal;
+      text-decoration: underline;
+    }
+    #settings-message:empty { display: none; }
+
+    #sounds-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: #27355c;
+      font-weight: bold;
+    }
+    #sounds-input { width: 24px; height: 24px; accent-color: #ffc83d; }
+
+    #settings-top h2:not(:first-child) { margin: 16px 0 10px; text-align: left; }
+    #tabs { display: flex; gap: 6px; }
+    #tabs button { margin: 0; padding: 8px 0; border: none; background: #27355c; color: white; }
+    #tabs button[aria-pressed="true"] { background: #ffc83d; color: #1e2a4a; }
+
+    .field { display: flex; align-items: center; margin-bottom: 6px; }
+    .field span { flex: none; width: 52px; color: #ffc83d; font-weight: bold; text-align: left; }
+    .field input {
+      flex: 1;
+      min-width: 0;
+      padding: 9px 12px;
+      border: none;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 16px;              /* smaller text makes iPhones zoom in */
+    }
+
     /* The QR code pop-up */
     #qr-dialog {
       width: min(420px, calc(100% - 32px));
@@ -186,9 +276,13 @@
     <!-- Screen 3: run the game -->
     <section id="game-screen" hidden>
       <div id="latest"></div>
+      <p id="nickname"></p>
       <p id="count"></p>
       <button id="start-button" class="main">Start the game</button>
       <button id="draw-button" class="main">Draw a number</button>
+      <button id="suspense-button">🥁 Suspense draw</button>
+      <button id="reveal-button" class="main"></button>
+      <button id="hint-button">💡 Give a hint</button>
       <div id="drawn" class="panel">
         <h2>Drawn numbers</h2>
         <div id="drawn-list"></div>
@@ -207,6 +301,14 @@
     <button id="qr-button">QR code</button>
     <button id="new-game-button">New game</button>
     <button id="sign-out-button">Sign out</button>
+    <button id="settings-button" aria-label="Settings">
+      <!-- Gear picture -->
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3"></circle>
+        <circle cx="12" cy="12" r="7"></circle>
+        <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M4.9 19.1l2.2-2.2M16.9 7.1l2.2-2.2"></path>
+      </svg>
+    </button>
   </footer>
 
   <!-- Pop-up with the QR code that players scan -->
@@ -216,6 +318,27 @@
     <p id="player-link"></p>
     <p id="local-warning" hidden>This link only works on this computer. Phones can join once the game is on GitHub Pages.</p>
     <button id="qr-close-button">Close</button>
+  </dialog>
+
+  <!-- Settings pop-up -->
+  <dialog id="settings-dialog">
+    <div id="settings-box">
+      <div id="settings-top">
+        <h2>Settings</h2>
+        <label id="sounds-label">Suspense sounds <input id="sounds-input" type="checkbox"></label>
+        <h2>Number nicknames</h2>
+        <div id="tabs"></div>
+      </div>
+      <div id="settings-fields"></div>
+      <div id="settings-bottom">
+        <p id="settings-message" role="status"></p>
+        <button id="restore-button">Restore suggested list</button>
+        <div>
+          <button id="save-settings-button" class="main">Save</button>
+          <button id="cancel-settings-button">Cancel</button>
+        </div>
+      </div>
+    </div>
   </dialog>
 
   <!-- Library that draws QR codes. "integrity" blocks the file if it was ever changed. -->
@@ -251,6 +374,20 @@
     // round is a different number for every game.
     const gameDoc = doc(db, "game", "current");
 
+    // The host's settings are another document: { nicknames: { 18: "Debut!", ... }, sounds: true }
+    const settingsDoc = doc(db, "settings", "host");
+
+    // The suggested nicknames, used until the host saves their own list
+    const SUGGESTED_NICKNAMES = {
+      1: "Panimula", 5: "Apir!", 7: "Suwerte!", 9: "Buhay ng pusa", 11: "Dalawang stick",
+      12: "Isang dosena", 13: "Malas!", 14: "Araw ng mga Puso", 15: "Kinsenas, sweldo na!",
+      16: "Sweet sixteen", 18: "Debut!", 21: "Debut ng lalaki", 22: "Dalawang bibe",
+      24: "Noche Buena", 25: "Pasko na!", 30: "Katapusan, sweldo ulit!",
+      31: "Bisperas ng Bagong Taon", 33: "Edad ni Hesus", 40: "Life begins!",
+      50: "Kalahating siglo", 52: "Isang baraha", 55: "Dalawang singko", 60: "Senior citizen!",
+      63: "Pilipinas!", 69: "Baliktaran!", 75: "Matanda!"
+    };
+
     const message = document.getElementById("message");
     const signInScreen = document.getElementById("sign-in-screen");
     const notHostScreen = document.getElementById("not-host-screen");
@@ -261,7 +398,13 @@
     const signOutButton = document.getElementById("sign-out-button");
     const drawButton = document.getElementById("draw-button");
     const startButton = document.getElementById("start-button");
+    const suspenseButton = document.getElementById("suspense-button");
+    const revealButton = document.getElementById("reveal-button");
+    const hintButton = document.getElementById("hint-button");
+    const settingsButton = document.getElementById("settings-button");
+    const nickname = document.getElementById("nickname");
     const newGameButton = document.getElementById("new-game-button");
+    const settingsDialog = document.getElementById("settings-dialog");
     const hostId = document.getElementById("host-id");
     const latest = document.getElementById("latest");
     const count = document.getElementById("count");
@@ -277,8 +420,17 @@
     // True while a draw or a new game is being saved. The buttons are off until it's done.
     let busy = false;
 
-    // Call these to stop listening to the game and to the players
+    // The settings from Firestore, or the suggested ones
+    let settings = { nicknames: SUGGESTED_NICKNAMES, sounds: true };
+
+    // The suspense draw going on right now, or null.
+    // before = how many numbers were drawn before it. The new one stays secret until the end.
+    // step = 0: nothing shown, 1: letter shown, 2: first digit shown
+    let suspense = null;
+
+    // Call these to stop listening to the game, the settings and the players
     let stopListening = () => {};
+    let stopSettings = () => {};
     let stopPlayers = () => {};
 
     // The game whose players we're listening to (its start time)
@@ -306,12 +458,16 @@
     // Runs when the page opens, and again after every sign-in or sign-out
     onAuthStateChanged(auth, async (user) => {
       stopListening();
+      stopSettings();
       stopPlayers();
+      endSuspense();
+      settingsDialog.close();
       playersSince = null;
       signInScreen.hidden = user !== null;
       bottomBar.hidden = user === null;
       qrButton.hidden = true; // showGame brings these two back for the host
       newGameButton.hidden = true;
+      settingsButton.hidden = true;
       notHostScreen.hidden = true;
       gameScreen.hidden = true;
       message.textContent = "";
@@ -335,10 +491,17 @@
       // Signed out while we were checking? Then stop here.
       if (auth.currentUser !== user) return;
 
+      stopSettings = onSnapshot(settingsDoc, (snapshot) => {
+        settings = snapshot.exists() ? snapshot.data() : { nicknames: SUGGESTED_NICKNAMES, sounds: true };
+        if (!gameScreen.hidden) showGame();
+      }, showError);
+
       // onSnapshot runs now, and again every time the game changes
       stopListening = onSnapshot(gameDoc, (snapshot) => {
         // Games made before rounds existed don't count
         game = snapshot.exists() && snapshot.data().round ? snapshot.data() : null;
+        // A new game was started on another device? Then forget the suspense draw.
+        if (suspense !== null && (game === null || game.round !== suspense.round)) endSuspense();
         showGame();
         watchPlayers();
       }, showError);
@@ -352,7 +515,9 @@
     }
 
     function showGame() {
-      const drawn = game === null ? [] : game.drawn;
+      let drawn = game === null ? [] : game.drawn;
+      const secret = suspense === null ? undefined : drawn[suspense.before]; // undefined until it's saved
+      if (suspense !== null) drawn = drawn.slice(0, suspense.before); // no spoilers
       const waiting = game !== null && game.status === "waiting";
       const playing = game !== null && game.status === "playing";
 
@@ -360,22 +525,39 @@
       latest.hidden = !playing;
       latest.innerHTML = "";
       const newest = drawn[drawn.length - 1]; // undefined if nothing was drawn yet
-      if (newest !== undefined) addText(latest, "ball-letter", letterOf(newest));
-      addText(latest, "ball-number", newest === undefined ? "–" : newest);
+      nickname.textContent = "";
+      latest.classList.toggle("suspense", suspense !== null);
+      if (suspense !== null) {
+        showSuspense(secret);
+      } else {
+        if (newest !== undefined) addText(latest, "ball-letter", letterOf(newest));
+        addText(latest, "ball-number", newest === undefined ? "–" : newest);
+        if (playing && newest !== undefined) nickname.textContent = settings.nicknames[newest] || "";
+      }
+      nickname.hidden = nickname.textContent === "";
 
-      if (playing) count.textContent = drawn.length + " of 75 drawn";
+      if (suspense !== null) count.textContent = suspenseText(secret);
+      else if (playing) count.textContent = drawn.length + " of 75 drawn";
       else if (waiting) count.textContent = "Players are choosing their cards. Start when everyone is ready.";
       else count.textContent = "No game yet. Press New game to begin.";
 
       // Only show the buttons that make sense right now
       startButton.hidden = !waiting;
-      drawButton.hidden = !playing;
+      drawButton.hidden = !playing || suspense !== null;
+      suspenseButton.hidden = drawButton.hidden;
+      revealButton.hidden = suspense === null;
+      hintButton.hidden = suspense === null || suspense.step === 0 || suspense.hint || !settings.nicknames[secret];
+      settingsButton.hidden = false;
+      settingsButton.disabled = busy || !waiting;
+      if (!waiting) settingsDialog.close(); // settings are locked once the game starts
       newGameButton.hidden = waiting;
       newGameButton.classList.toggle("main", game === null); // stands out when it's the only thing to do
       qrButton.hidden = false;
       startButton.disabled = busy;
       drawButton.disabled = busy || drawn.length === 75;
-      newGameButton.disabled = busy;
+      suspenseButton.disabled = drawButton.disabled;
+      revealButton.disabled = busy || secret === undefined;
+      newGameButton.disabled = busy || suspense !== null;
 
       // One row per letter, with its numbers from lowest to highest
       drawnPanel.hidden = drawn.length === 0;
@@ -395,6 +577,209 @@
         drawnList.appendChild(row);
       });
     }
+
+    // ---- Suspense draw ----
+
+    // The two digits of a number. 7 becomes "0" and "7", so a missing digit gives nothing away.
+    function digitsOf(number) {
+      return String(number).padStart(2, "0").split("");
+    }
+
+    // Fills the ball with only what was revealed so far
+    function showSuspense(secret) {
+      if (suspense.step === 0) {
+        addText(latest, "ball-number", "?");
+        return;
+      }
+      addText(latest, "ball-letter", letterOf(secret));
+      const box = document.createElement("div");
+      box.className = "ball-number";
+      const first = digitsOf(secret)[0];
+      addText(box, suspense.step === 2 ? "digit" : "digit secret", suspense.step === 2 ? first : "?");
+      addText(box, "digit secret", "?");
+      latest.appendChild(box);
+      if (suspense.hint) nickname.textContent = settings.nicknames[secret] || "";
+    }
+
+    // Also puts the right words on the reveal button
+    function suspenseText(secret) {
+      revealButton.textContent = ["Reveal letter", "Reveal first digit", "Reveal last digit"][suspense.step];
+      if (suspense.step === 0) return "And the next number is...";
+      if (suspense.step === 1) return "Letter " + letterOf(secret) + "...";
+      return letterOf(secret) + "... " + digitsOf(secret)[0] + "...";
+    }
+
+    suspenseButton.addEventListener("click", () => {
+      suspense = { round: game.round, before: game.drawn.length, step: 0, hint: false };
+      startDrumroll();
+      save(async () => {
+        try {
+          await drawNumber();
+        } catch (error) {
+          endSuspense();
+          throw error; // save() shows the message
+        }
+      });
+    });
+
+    revealButton.addEventListener("click", () => {
+      if (suspense.step < 2) {
+        suspense.step++;
+      } else {
+        endSuspense();
+        playTada();
+        latest.classList.add("pop");
+      }
+      showGame();
+    });
+
+    hintButton.addEventListener("click", () => {
+      suspense.hint = true;
+      showGame();
+    });
+
+    latest.addEventListener("animationend", () => latest.classList.remove("pop"));
+
+    function endSuspense() {
+      suspense = null;
+      stopDrumroll();
+    }
+
+    // ---- Sounds, made by the browser itself, so there are no sound files ----
+
+    let audio = null;    // the browser's sound maker, created on the first suspense draw
+    let drumroll = null; // the drumroll playing right now, or null
+
+    function startDrumroll() {
+      stopDrumroll();
+      if (!settings.sounds) return;
+      try {
+        if (audio === null) audio = new AudioContext();
+        audio.resume();
+
+        // One second of quick drum hits (short bursts of noise), repeated until we stop it
+        const rate = audio.sampleRate;
+        const buffer = audio.createBuffer(1, rate, rate);
+        const samples = buffer.getChannelData(0);
+        const hit = rate / 20; // 20 hits per second
+        for (let i = 0; i < rate; i++) {
+          samples[i] = (Math.random() * 2 - 1) * Math.exp(-5 * (i % hit) / hit);
+        }
+
+        const source = audio.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        const filter = audio.createBiquadFilter(); // makes the noise deeper, like a drum
+        filter.type = "lowpass";
+        filter.frequency.value = 900;
+        const volume = audio.createGain();
+        volume.gain.value = 0.35;
+        source.connect(filter).connect(volume).connect(audio.destination);
+        source.start();
+        drumroll = source;
+      } catch (error) {
+        console.error(error); // the game works fine without sound
+      }
+    }
+
+    function stopDrumroll() {
+      if (drumroll !== null) drumroll.stop();
+      drumroll = null;
+    }
+
+    // A short note, then a long one
+    function playTada() {
+      if (!settings.sounds || audio === null) return;
+      for (const [start, length] of [[0, 0.15], [0.18, 0.9]]) {
+        for (const pitch of [523, 659, 784]) { // the notes C, E and G
+          const from = audio.currentTime + start;
+          const note = audio.createOscillator();
+          note.type = "triangle";
+          note.frequency.value = pitch;
+          const volume = audio.createGain();
+          volume.gain.setValueAtTime(0.2, from);
+          volume.gain.exponentialRampToValueAtTime(0.001, from + length);
+          note.connect(volume).connect(audio.destination);
+          note.start(from);
+          note.stop(from + length);
+        }
+      }
+    }
+
+    // ---- Settings ----
+
+    const settingsMessage = document.getElementById("settings-message");
+    const soundsInput = document.getElementById("sounds-input");
+    const saveSettingsButton = document.getElementById("save-settings-button");
+    const tabs = document.getElementById("tabs");
+    const settingsFields = document.getElementById("settings-fields");
+
+    // Makes 5 tabs with 15 text boxes each. nicknameInputs[18] is the box for number 18.
+    const nicknameInputs = {};
+    ["B", "I", "N", "G", "O"].forEach((letter, i) => {
+      const tab = document.createElement("button");
+      tab.textContent = letter;
+      tab.addEventListener("click", () => showTab(i));
+      tabs.appendChild(tab);
+
+      const list = document.createElement("div");
+      for (let n = i * 15 + 1; n <= i * 15 + 15; n++) {
+        const field = document.createElement("label");
+        field.className = "field";
+        const name = document.createElement("span");
+        name.textContent = letter + " " + n;
+        const input = document.createElement("input");
+        input.maxLength = 30;
+        input.placeholder = "No nickname";
+        input.autocomplete = "off";
+        nicknameInputs[n] = input;
+        field.append(name, input);
+        list.appendChild(field);
+      }
+      settingsFields.appendChild(list);
+    });
+
+    function showTab(chosen) {
+      [...tabs.children].forEach((tab, i) => tab.setAttribute("aria-pressed", i === chosen));
+      [...settingsFields.children].forEach((list, i) => { list.hidden = i !== chosen; });
+      settingsFields.scrollTop = 0;
+    }
+
+    function fillNicknames(nicknames) {
+      for (let n = 1; n <= 75; n++) nicknameInputs[n].value = nicknames[n] || "";
+    }
+
+    settingsButton.addEventListener("click", () => {
+      settingsMessage.textContent = "";
+      soundsInput.checked = settings.sounds;
+      fillNicknames(settings.nicknames);
+      settingsDialog.showModal();
+      showTab(0);
+    });
+
+    // Only fills the boxes. Nothing changes until the host presses Save.
+    document.getElementById("restore-button").addEventListener("click", () => fillNicknames(SUGGESTED_NICKNAMES));
+
+    document.getElementById("cancel-settings-button").addEventListener("click", () => settingsDialog.close());
+
+    saveSettingsButton.addEventListener("click", async () => {
+      const nicknames = {};
+      for (let n = 1; n <= 75; n++) {
+        const text = nicknameInputs[n].value.trim();
+        if (text !== "") nicknames[n] = text;
+      }
+
+      saveSettingsButton.disabled = true;
+      settingsMessage.textContent = "";
+      try {
+        await setDoc(settingsDoc, { nicknames: nicknames, sounds: soundsInput.checked });
+        settingsDialog.close();
+      } catch (error) {
+        console.error(error);
+        settingsMessage.textContent = "Not saved (" + (error.code || error.message) + "). Try again.";
+      }
+      saveSettingsButton.disabled = false;
+    });
 
     // Adds a small box with text in it
     function addText(parent, className, text) {

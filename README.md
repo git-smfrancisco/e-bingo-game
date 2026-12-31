@@ -13,9 +13,19 @@ A BINGO game for parties, played on phones. Players scan a QR code and get their
 2. Press **New game**, then **QR code**, and let the players scan it.
 3. Watch the player list. A ✓ means the player confirmed their card.
 4. Press **Start the game**. This locks every card and confirms anyone who hasn't done it yet.
-5. Press **Draw a number** and call it out loud.
+5. Press **Draw a number** and call it out loud. For more excitement, use **Suspense draw** (see below).
 6. When someone shouts "BINGO!", check their card against the drawn numbers on your screen. The game does not check for a winner.
 7. Press **New game** to play again. This clears the drawn numbers, marks and confirmations.
+
+#### Suspense draw
+
+Press **🥁 Suspense draw** instead of **Draw a number** to reveal the number one tap at a time: the letter, the first digit, then the last digit. Let the players shout their guesses in between. Numbers below 10 start with a zero, so B7 is "0", then "7".
+
+If the number has a nickname, **💡 Give a hint** shows it before the digits.
+
+#### Nicknames and sounds
+
+Numbers can have nicknames, like "Debut!" for I18. Press the gear icon to edit them or to turn the suspense sounds off. The gear only works after you press **New game** and before you press **Start the game**.
 
 ### Players
 

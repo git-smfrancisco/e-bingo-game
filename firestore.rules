@@ -150,6 +150,18 @@ service cloud.firestore {
       }
     }
 
+    // The host's settings: number nicknames and sounds.
+    // They can only be changed before the game starts.
+    match /settings/host {
+      allow get: if isHost();
+      allow create, update: if isHost()
+        && game().status == 'waiting'
+        && request.resource.data.keys().hasOnly(['nicknames', 'sounds'])
+        && request.resource.data.nicknames is map
+        && request.resource.data.nicknames.size() <= 75
+        && request.resource.data.sounds is bool;
+    }
+
     // Everything else is blocked.
   }
 }
