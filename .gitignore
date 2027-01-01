@@ -1,0 +1,20 @@
+# Secrets: these must never be pushed to a public repo.
+# (The firebaseConfig in the pages is not a secret, see README.md.)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*service-account*.json
+*serviceAccount*.json
+*-firebase-adminsdk-*.json
+client_secret*.json
+
+# Files made by tools on this computer
+.firebase/
+*-debug.log
+node_modules/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
